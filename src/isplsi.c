@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) DARKSOFT */
 /*
- * Decompiler for Lattice ispLSI 1000-family fuse files (dies 1016, 1024, 1032, 1048, 1048C, 1016E, 1032E, 1048E).
+ * Decompiler for Lattice ispLSI 1000-family fuse files (dies 1016, 1024, 1032, 1048, 1048C, 1016E, 1032E, 1048E)
+ * and ispLSI 2000-family fuse files (2032, 2064, 2096, 2128, 2192 and their A, E, VE and VL forms).
  *
  *   isplsidump <file.jed> <out dir> [--part <part>] [--name <module>]
  *   isplsidump --selftest | --version
  *
  * Written into <out dir>:
- *   <name>.abl      ABEL-HDL source for the vendor flow
+ *   <name>.abl      ABEL-HDL source for the design flow
  *   <name>.locks    lock list (signal, pin)
  *   <name>.clocks   clock list (node, clock line): outputs of the clock GLB that feed a clock line
  *   <name>.protect  protect list: nodes of latches built from gates (their equations must stay unreduced)
@@ -17,10 +18,10 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General
  * Public License as published by the Free Software Foundation, either version 3 of the License, or (at your
- * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file COPYING.
+ * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file LICENSE.
  */
 #define TOOL "isplsidump"
-#define VERSION "0.90"
+#define VERSION "0.91"
 
 #define __USE_MINGW_ANSI_STDIO 1
 #include <ctype.h>
@@ -52,6 +53,9 @@ struct t_oe { const char *code, *beh, *inv, *kind, *source, *half, *own; };
 struct t_in { const char *code, *beh, *inv, *line; };
 struct t_out { const char *code, *pol; };
 struct t_pin { const char *dev, *cell, *pin; };
+struct t_clk2 { const char *code, *source, *inv; };
+struct t_sel { const char *cls, *code, *glb, *out; };
+struct t_sem { const char *rule, *value; };
 struct t_die {
     const char *name; int rows, cols, e;
     const struct t_cdfuse *cdf; const struct t_inst *inst; int ninst;
@@ -61,10 +65,18 @@ struct t_die {
     const struct t_clock *clk; int nclk; const struct t_oe *oe; int noe;
     const struct t_in *in; int nin; const struct t_out *out; int nout;
     const struct t_pin *pin; int npin; int x10[4]; const char *sup[3];
+    /* 2000 family only */
+    int k2, extra, per_mb;
+    const struct t_clk2 *clk2; const struct t_sel *sel; const struct t_sem *sem;
+    const char *const *iocls; const char *const *sup2;
 };
 #include "tables_1000.h"
+#include "tables_2000.h"
 #define NPARTS ((int)(sizeof T_PARTS / sizeof T_PARTS[0]) - 1)
 #define NDIES ((int)(sizeof T_DIES / sizeof T_DIES[0]))
+#define NDIES_2000 ((int)(sizeof T_DIES_2000 / sizeof T_DIES_2000[0]))
+#define EXTRA_FUSES 32      /* fuses after the array in the fuse files of some dies; read only when all are 0 */
+#define PER_MB (DIE->k2 ? DIE->per_mb : 16)            /* I/O cells per megablock */
 
 /* ---- small tools ----------------------------------------------------------------------------------------- */
 static jmp_buf refuse_jmp;
@@ -560,7 +572,7 @@ static void fuse_string(const unsigned char *t, size_t n, char **out, size_t *ou
 static void read_device(const unsigned char *raw, size_t rawn, const char *part_arg)
 {
     const unsigned char *p2 = memchr(raw, 2, rawn), *p3 = memchr(raw, 3, rawn), *body, *m;
-    size_t bodyn, flen, after, k;
+    size_t bodyn, flen, after, k, extra = 0;
     const struct t_part *pr = NULL;
     const struct t_die *d = NULL;
     int i, j, rows, cols;
@@ -588,9 +600,16 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
     if (!pr || !pr->die[0]) refuse("PART_UNKNOWN", PART);
     for (i = 0; i < NDIES; i++)
         if (!strcmp(T_DIES[i].name, pr->die)) d = &T_DIES[i];
+    for (i = 0; i < NDIES_2000; i++)
+        if (!strcmp(T_DIES_2000[i].name, pr->die)) d = &T_DIES_2000[i];
     if (!d) refuse("DIE_NOT_IN_SCOPE", sfmt("%s (die %s)", PART, pr->die));
-    for (i = 0, j = 0; i < 3; i++)
-        if (d->sup[i][0] && !strcmp(d->sup[i], pr->dev)) j = 1;
+    j = 0;
+    if (d->k2) {
+        for (i = 0; d->sup2[i]; i++)
+            if (pr->dev[0] && !strcmp(d->sup2[i], pr->dev)) j = 1;
+    } else
+        for (i = 0; i < 3; i++)
+            if (d->sup[i][0] && !strcmp(d->sup[i], pr->dev)) j = 1;
     if (!j) refuse("PACKAGE_NOT_SUPPORTED", sfmt("%s (die %s, package pin file %s)", PART, d->name, pr->dev[0] ? pr->dev : "none"));
     DIE = d; DEVFILE = pr->dev;
     body = p2 + 1;
@@ -598,7 +617,9 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
     if (find_star(body, bodyn, "G1", &after)) refuse("SECURITY_FIELD_SET", "field G1");
     fuse_string(body, bodyn, &F, &flen);
     rows = d->rows; cols = d->cols;
-    if (flen != (size_t)rows * cols)
+    if (d->k2 && flen == (size_t)rows * cols + EXTRA_FUSES)
+        extra = EXTRA_FUSES;
+    else if (flen != (size_t)rows * cols)
         refuse("FUSE_COUNT", sfmt("file has %lu fuses, die %s has %d", (unsigned long)flen, d->name, rows * cols));
     /* stated checksum: '*' white space* 'C' and four hexadecimal digits */
     m = NULL;
@@ -625,7 +646,18 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
         if ((s & 0xffff) != stated) refuse("FUSE_CHECKSUM", sfmt("stated %s, computed %04lX", hex, s & 0xffff));
     }
     if (find_star(body, bodyn, "U0", &after) || find_star(body, bodyn, "U1", &after) || find_star(body, bodyn, "N User Electronic", &after))
-        refuse("UES_FIELD_UNPROVEN", "the file carries a U field");
+        refuse("UES_FIELD_UNSUPPORTED", "the file carries a U field");
+    if (d->k2) {
+        /* a die whose fuse files carry the 32 fuses after the array is read only with them, and with all of them 0 */
+        if ((extra != 0) != (d->extra != 0))
+            refuse("FUSE_COUNT", sfmt("file has %lu fuses; the compiles of die %s have %d", (unsigned long)flen, d->name,
+                                      rows * cols + (d->extra ? EXTRA_FUSES : 0)));
+        for (k = 0; k < extra; k++)
+            if (F[(size_t)rows * cols + k] != '0')
+                refuse(sfmt("CONSTANT_FUSE_EXTRA%d", (int)k), sfmt("value %c; every compile of this die shows 0", F[(size_t)rows * cols + k]));
+        flen -= extra;
+        F[flen] = 0;
+    }
     build_map();
     for (i = 0; i < d->ninst; i++) {
         if (is_glb_name(d->inst[i].name)) NGLB++;
@@ -679,7 +711,7 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
                 for (w = nm + 6; ok && isdig((unsigned char)*w); w++) ;
                 if (ok && *w) ok = 0;
                 if (ok && !(o[0] >= 'A' && o[0] <= 'H' && isdig((unsigned char)o[1]) && !o[2])) ok = 0;
-                if (!ok) refuse("OUTPUT_ROUTING_FUSE_UNPROVEN", sfmt("%s at row %d column %d", nm, r, c));
+                if (!ok) refuse("OUTPUT_ROUTING_FUSE_UNSUPPORTED", sfmt("%s at row %d column %d", nm, r, c));
                 ORPS[NORP].io = (o[0] - 65) * 16 + atoi(nm + 6); ORPS[NORP].glb = o; ORPS[NORP++].out = nm[4] - '0';
             }
             continue;
@@ -817,6 +849,28 @@ static void gpend(int n, int op) { gnew(n, op, 1, &NPEND); }
 static void use(char *rule, char *value)
 {
     int i;
+    if (DIE->k2) {
+        /* 2000 family: a rule is applied on a die only when the table of that die lists it */
+        int ok = 0;
+        for (i = 0; DIE->sem[i].rule && !ok; i++)
+            if (!strcmp(DIE->sem[i].rule, rule) && !strcmp(DIE->sem[i].value, value)) ok = 1;
+        if (!ok) {
+            struct sb b = {0, 0, 0};
+            const char *q = rule;
+            char *nm, *e;
+            sb_str(&b, "RULE_UNSUPPORTED_");
+            while (*q) {                               /* digits -> N, then runs of other signs -> _ */
+                if (isdig((unsigned char)*q)) { sb_str(&b, "N"); while (isdig((unsigned char)*q)) q++; }
+                else if (isword((unsigned char)*q)) { char c = (char)toupper((unsigned char)*q); sb_add(&b, &c, 1); q++; }
+                else { sb_str(&b, "_"); while (*q && !isword((unsigned char)*q)) q++; }
+            }
+            nm = sb_done(&b);
+            for (e = nm + strlen(nm); e > nm + 17 && e[-1] == '_'; e--) e[-1] = 0;
+            q = nm + 17;
+            while (*q == '_') q++;
+            refuse(sfmt("RULE_UNSUPPORTED_%s", q), sfmt("die %s: %s = %s is not supported on this die", DIE->name, rule, value));
+        }
+    }
     for (i = 0; i < NUSED; i++)
         if (!strcmp(USED[i].rule, rule) && !strcmp(USED[i].value, value)) { USED[i].n++; return; }
     if (NUSED == CAPUSED) { CAPUSED = CAPUSED * 2 + 64; USED = xrealloc(USED, (size_t)CAPUSED * sizeof *USED); }
@@ -865,7 +919,7 @@ static int m_pin_in(const char *cell)
     int i, n;
     for (i = 0; i < DIE->npin; i++)
         if (!strcmp(DIE->pin[i].dev, DEVFILE) && !strcmp(DIE->pin[i].cell, cell)) p = DIE->pin[i].pin;
-    if (!p) refuse("PIN_OF_CELL_UNPROVEN", sfmt("%s in package %s", cell, DEVFILE));
+    if (!p) refuse("PIN_OF_CELL_UNSUPPORTED", sfmt("%s in package %s", cell, DEVFILE));
     n = symf("pin_%s", vid(p));
     NET[n].input = 1;
     return n;
@@ -906,7 +960,7 @@ static int m_glb_in(const char *g, int k)
         block = gd->pool_block[k]; wire = gd->pool_wire[k];
         for (i = 0; i < DIE->npb; i++)
             if (DIE->pb[i].block == block) { io = DIE->pb[i].io; group = DIE->pb[i].group; }
-        if (io < 0) refuse("POOL_BLOCK_UNPROVEN", sfmt("die %s pattern block %d", DIE->name, block));
+        if (io < 0) refuse("POOL_BLOCK_UNSUPPORTED", sfmt("die %s pattern block %d", DIE->name, block));
         use(sfmt("pool block %d", block), sfmt("%s group %d", io ? "IO" : "GLB", group));
         gpend(n, OP_BUF);
         if (io)
@@ -941,7 +995,7 @@ static int m_glb_in(const char *g, int k)
         }
         if (srcs.n != 1) {
             sl_sort(&srcs);
-            refuse("DEDICATED_INPUT_CODE_UNPROVEN", sfmt("%s input %d code %s (%s)", g, k, code, srcs.n ? sl_join(&srcs, " / ") : "never seen"));
+            refuse("DEDICATED_INPUT_CODE_UNSUPPORTED", sfmt("%s input %d code %s (%s)", g, k, code, srcs.n ? sl_join(&srcs, " / ") : "never seen"));
         }
         s = srcs.v[0];
         use(sfmt("input %d select", k), sfmt("%s -> %s", code, replace_cell(s)));
@@ -951,7 +1005,7 @@ static int m_glb_in(const char *g, int k)
         else if (starts(s, "cell "))
             src = m_pin_in(s + 5);
         else {
-            refuse("DEDICATED_INPUT_CODE_UNPROVEN", sfmt("%s input %d code %s", g, k, code));
+            refuse("DEDICATED_INPUT_CODE_UNSUPPORTED", sfmt("%s input %d code %s", g, k, code));
             return 0;
         }
     }
@@ -1082,7 +1136,7 @@ static int m_comb(const char *g, int o, int fast)      /* fast: 1 / 0; -1 = by t
         a[0] = m_gsum(g, (j + 3) % 4); a[1] = gs;
         gset(nm, OP_XOR, 2, a);
     } else
-        refuse("XOR_MODE_UNPROVEN", sfmt("%s output %d code %c%c", g, o, x0, x1));
+        refuse("XOR_MODE_UNSUPPORTED", sfmt("%s output %d code %c%c", g, o, x0, x1));
     return nm;
 }
 
@@ -1096,16 +1150,48 @@ static const char *clock_what(const char *code)
     return NULL;
 }
 
+static char *io_code(const char *io, const char *const *prefix);
+
+static int m_glb_clock_2000(const char *g, int nm)
+{
+    static const char *const pre[] = {"LC_CLK", NULL};
+    char *code = io_code(g, pre);
+    const struct t_clk2 *got = NULL;
+    int i, n = 0, x, inv;
+    for (i = 0; DIE->clk2[i].code; i++) {
+        const struct t_clk2 *r = &DIE->clk2[i];
+        if (strcmp(r->code, code)) continue;
+        if (!got) { got = r; n = 1; }
+        else if (strcmp(got->source, r->source) || strcmp(got->inv, r->inv)) n = 2;
+    }
+    if (n != 1) refuse("GLB_CLOCK_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", g, code, n ? "seen with different meanings" : "never seen"));
+    inv = !strcmp(got->inv, "1");
+    use("GLB clock code", sfmt("%s: %s%s", code, inv ? "inverted " : "", !strcmp(got->source, "PT12") ? "product term 12" : got->source));
+    gpend(nm, OP_BUF);
+    if (!strcmp(got->source, "PT12")) {
+        if (!m_steered(g, 12) || !m_active(g, 12)) refuse("CLOCK_TERM_NOT_STEERED", g);
+        x = m_pt(g, 12);
+    } else if (starts(got->source, "pin "))
+        x = m_pin_in(got->source + 4);
+    else {
+        refuse("GLB_CLOCK_CODE_UNSUPPORTED", sfmt("%s code %s", g, code));
+        return 0;
+    }
+    gset1(nm, inv ? OP_NOT : OP_BUF, x);
+    return nm;
+}
+
 static int m_glb_clock(const char *g)
 {
     int nm = symf("%s_CLK", g), src, inv;
     char code[5], ci, want;
     const char *what, *shown;
     if (has(nm)) return nm;
+    if (DIE->k2) return m_glb_clock_2000(g, nm);
     code[0] = cfg_need(g, "LC_CLK_FUSE0"); code[1] = cfg_need(g, "LC_CLK_FUSE1");
     code[2] = cfg_need(g, "LC_CLK_FUSE2"); code[3] = cfg_need(g, "LC_CLK_FUSE3"); code[4] = 0;
     what = clock_what(code);
-    if (!what) refuse("GLB_CLOCK_CODE_UNPROVEN", sfmt("%s code %s", g, code));
+    if (!what) refuse("GLB_CLOCK_CODE_UNSUPPORTED", sfmt("%s code %s", g, code));
     shown = !strcmp(what, "PT") ? "product term 12" : what;
     use("GLB clock select", sfmt("%s: %s", code, shown));
     gpend(nm, OP_BUF);
@@ -1188,7 +1274,7 @@ static int m_clock_line(const char *line, int io)
                 sb_str(&b, sfmt("%s=%c", dc->e[j].name, dc->e[j].v));
             }
         sl_sort(&srcs);
-        refuse("CLOCK_LINE_CODE_UNPROVEN", sfmt("%s (%s): %s", line, sb_done(&b), srcs.n ? sl_join(&srcs, " / ") : "never seen"));
+        refuse("CLOCK_LINE_CODE_UNSUPPORTED", sfmt("%s (%s): %s", line, sb_done(&b), srcs.n ? sl_join(&srcs, " / ") : "never seen"));
     }
     s = srcs.v[0];
     use(sfmt("%s source", line), sfmt("%s: %s", code1, replace_glb(s)));
@@ -1217,7 +1303,7 @@ static int m_glb_reset(const char *g)          /* asynchronous clear of the regi
         use("GLB reset", "01: product term 19 or device reset");
         return m_pt(g, 19);
     }
-    refuse("GLB_RESET_CODE_UNPROVEN", sfmt("%s code %c%c", g, c0, c1));
+    refuse("GLB_RESET_CODE_UNSUPPORTED", sfmt("%s code %c%c", g, c0, c1));
     return 0;
 }
 
@@ -1230,7 +1316,7 @@ static int m_glb_out(const char *g, int o)
     if (DIE->e) {
         char a = cfg_need(g, sfmt("O%dFUSE0", o)), b = cfg_need(g, sfmt("O%dFUSE1", o));
         const char *t;
-        if (a == '0' && b == '0') refuse("GLB_OUTPUT_CODE_UNPROVEN", sfmt("%s output %d code %c%c", g, o, a, b));
+        if (a == '0' && b == '0') refuse("GLB_OUTPUT_CODE_UNSUPPORTED", sfmt("%s output %d code %c%c", g, o, a, b));
         reg = (a == '1' && b == '1') ? '1' : '0';
         if (a == '1' && b == '1') { fast = -1; t = "registered output"; }
         else if (a == '0') { fast = 1; t = "combinational output, 4-term fast path"; }
@@ -1295,14 +1381,14 @@ static int m_io_in(int n)
         else if (strcmp(k->beh, r->beh) || strcmp(k->inv, r->inv) || strcmp(k->line, r->line)) nk = 2;
     }
     if (nk != 1)
-        refuse("IO_INPUT_CODE_UNPROVEN", sfmt("%s code %s (%s)", io, code, nk ? "seen with different meanings" : "never seen"));
+        refuse("IO_INPUT_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, code, nk ? "seen with different meanings" : "never seen"));
     if (!strcmp(k->beh, "comb")) {
         use("I/O input code", sfmt("%s: pin, combinational", code));
         pin = m_pin_in(io);
         gnew1(nm, OP_BUF, pin);
         return nm;
     }
-    if (strcmp(k->line, "IOCLK0") && strcmp(k->line, "IOCLK1")) refuse("IO_CLOCK_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+    if (strcmp(k->line, "IOCLK0") && strcmp(k->line, "IOCLK1")) refuse("IO_CLOCK_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
     if (strcmp(k->beh, "reg") && strcmp(k->beh, "latch")) die_msg("internal: input behaviour %s", k->beh);
     use("I/O input code", sfmt("%s: input %s on %s%s", code, !strcmp(k->beh, "reg") ? "register" : "latch, open while its gate is 1; gate =",
                               k->line, !strcmp(k->inv, "1") ? " inverted" : ""));
@@ -1339,15 +1425,121 @@ static int m_megablock_oe(int mb, int half)    /* half -1: the whole megablock (
     return nm;
 }
 
+static void pin_set(const char *io, int v, int oe)
+{
+    int pin = m_pin_in(io), i;
+    char *p = vid(NET[pin].name + 4);
+    for (i = 0; i < NPINS; i++)
+        if (!strcmp(PINS[i].pin, p)) break;
+    if (i == NPINS) {
+        if (NPINS == CAPPINS) { CAPPINS = CAPPINS * 2 + 64; PINS = xrealloc(PINS, (size_t)CAPPINS * sizeof *PINS); }
+        NPINS++;
+    }
+    PINS[i].pin = p; PINS[i].v = v; PINS[i].oe = oe;
+}
+
+/* 2000 family: the selector of an I/O cell names the GLB of the megablock (alike for every cell of one band and
+   megablock half); the output number belongs to the class of the cell */
+static void m_io_out_2000(int n, const char *io)
+{
+    static const char *const pre_oe[] = {"IOOE", NULL};
+    static const char *const pre_o[] = {"IOOFUSE", "IOOINVFUSE", NULL};
+    static const char *const pre_s[] = {"IOSID", NULL};
+    char *code = io_code(io, pre_oe), *ocode, *scode;
+    const struct t_oe *first = NULL;
+    const char *pol = NULL, *cl, *gi = NULL, *o = NULL;
+    int i, nb = 0, npol = 0, ng = 0, no = 0, v, oe;
+    for (i = 0; i < DIE->noe; i++) {
+        const struct t_oe *r = &DIE->oe[i];
+        if (strcmp(r->code, code)) continue;
+        if (!first) { first = r; nb = 1; }
+        else if (strcmp(first->beh, r->beh)) nb = 2;
+    }
+    if (nb != 1)
+        refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, code, nb ? "seen with different meanings" : "never seen"));
+    if (!strcmp(first->beh, "never")) {
+        use("I/O enable code", sfmt("%s: never (input pin)", code));
+        return;
+    }
+    ocode = io_code(io, pre_o);
+    for (i = 0; i < DIE->nout; i++)
+        if (!strcmp(DIE->out[i].code, ocode)) {
+            if (!pol) { pol = DIE->out[i].pol; npol = 1; }
+            else if (strcmp(pol, DIE->out[i].pol)) npol = 2;
+        }
+    if (npol != 1) refuse("IO_OUTPUT_CODE_UNSUPPORTED", sfmt("%s code %s", io, ocode));
+    scode = io_code(io, pre_s);
+    cl = DIE->iocls[n];
+    for (i = 0; DIE->sel[i].cls; i++) {
+        const struct t_sel *r = &DIE->sel[i];
+        if (r->cls[0] == cl[0] && r->cls[1] == cl[1] && !strcmp(r->code, scode)) {
+            if (!gi) { gi = r->glb; ng = 1; }
+            else if (strcmp(gi, r->glb)) ng = 2;
+        }
+        if (!strcmp(r->cls, cl)) {
+            if (!o) { o = r->out; no = 1; }
+            else if (strcmp(o, r->out)) no = 2;
+        }
+    }
+    if (ng != 1)
+        refuse("OUTPUT_SELECTOR_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, scode, ng ? "seen with different meanings" : "never seen"));
+    if (no != 1)
+        refuse("OUTPUT_SELECTOR_CODE_UNSUPPORTED", sfmt("%s cell class %s (%s)", io, cl, no ? "seen with different output numbers" : "never seen"));
+    for (i = 0; gi[i]; i++)
+        if (!isdig((unsigned char)gi[i])) break;
+    if (!gi[0] || gi[i]) refuse("OUTPUT_SELECTOR_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, scode, gi));
+    use("output selector", sfmt("band and half %c%c code %s: GLB %s of the megablock", cl[0], cl[1], scode, gi));
+    use("output selector", sfmt("cell class %s: output %s", cl, o));
+    v = m_glb_fb(sfmt("%c%s", 65 + n / PER_MB, gi), atoi(o));
+    use("I/O output code", sfmt("%s: pin = %s GLB output", ocode, !strcmp(pol, "inv") ? "inverted" : "the"));
+    if (!strcmp(pol, "inv")) {
+        int x = symf("%s_OUTN", io);
+        gnew1(x, OP_NOT, v);
+        v = x;
+    }
+    if (!strcmp(first->beh, "always")) {
+        use("I/O enable code", sfmt("%s: always", code));
+        oe = N1;
+    } else {
+        int line, inv1;
+        const char *what;
+        for (i = 0; i < DIE->noe; i++) {
+            const struct t_oe *r = &DIE->oe[i];
+            if (strcmp(r->code, code)) continue;
+            if (strcmp(r->inv, first->inv) || strcmp(r->kind, first->kind) || strcmp(r->source, first->source))
+                refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
+        }
+        if (!strcmp(first->kind, "pin")) {
+            line = m_pin_in(first->source);
+            what = sfmt("pin %s", first->source);
+        } else if (!strcmp(first->kind, "PT19") && first->source[0] >= 'A' && first->source[0] <= 'H' && !first->source[1]) {
+            line = m_megablock_oe(first->source[0], -1);
+            what = sfmt("enable line of megablock %s", first->source);
+        } else {
+            refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
+            return;
+        }
+        inv1 = !strcmp(first->inv, "1");
+        use("I/O enable code", sfmt("%s: %s%s", code, inv1 ? "inverted " : "", what));
+        oe = line;
+        if (inv1) {
+            oe = symf("%s_OEN", io);
+            gnew1(oe, OP_NOT, line);
+        }
+    }
+    pin_set(io, v, oe);
+}
+
 static void m_io_out(int n)                    /* build the pin driver of I/O cell n, if it drives */
 {
     static const char *const pre_oe[] = {"IOOE", NULL};
     static const char *const pre_o[] = {"IOOFUSE", "IOOINVFUSE", NULL};
     char *io = sfmt("IO%d", n), *code, *ocode;
-    int mb = 65 + n / 16, i, nb = 0, nsrc = 0, v, oe, pin, npol = 0;
+    int mb = 65 + n / 16, i, nb = 0, nsrc = 0, v, oe, npol = 0;
     const struct t_oe *first = NULL;
     const struct orp *src = NULL;
     const char *pol = NULL;
+    if (DIE->k2) { m_io_out_2000(n, io); return; }
     code = io_code(io, pre_oe);
     for (i = 0; i < DIE->noe; i++) {
         const struct t_oe *r = &DIE->oe[i];
@@ -1356,7 +1548,7 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
         else if (strcmp(first->beh, r->beh)) nb = 2;
     }
     if (nb != 1)
-        refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s (%s)", io, code, nb ? "seen with different meanings" : "never seen"));
+        refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, code, nb ? "seen with different meanings" : "never seen"));
     for (i = 0; i < NORP; i++)
         if (ORPS[i].io == n) { if (!src) src = &ORPS[i]; nsrc++; }
     if (!strcmp(first->beh, "never")) {
@@ -1370,7 +1562,7 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
             if (!pol) { pol = DIE->out[i].pol; npol = 1; }
             else if (strcmp(pol, DIE->out[i].pol)) npol = 2;
         }
-    if (npol != 1) refuse("IO_OUTPUT_CODE_UNPROVEN", sfmt("%s code %s", io, ocode));
+    if (npol != 1) refuse("IO_OUTPUT_CODE_UNSUPPORTED", sfmt("%s code %s", io, ocode));
     if (nsrc != 1) refuse("OUTPUT_ROUTING_COUNT", sfmt("%s has %d routing fuses", io, nsrc));
     use("output routing", "one fuse: GLB output to the I/O cell");
     v = m_glb_fb(src->glb, src->out);
@@ -1392,11 +1584,11 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
             if (strcmp(r->inv, first->inv)) ninv = 2;
             if (strcmp(r->kind, first->kind)) nkind = 2;
         }
-        if (ninv != 1 || nkind != 1) refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+        if (ninv != 1 || nkind != 1) refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
         if (!strcmp(first->kind, "pin")) {
             for (i = 0; i < DIE->noe; i++)
                 if (!strcmp(DIE->oe[i].code, code) && strcmp(DIE->oe[i].source, first->source))
-                    refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+                    refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
             if (!strcmp(first->source, "GOE0") && GOE0_PROGRAMMED)
                 use("GOE0 position", "programmed with the pin GOE0 in use: read as the I/O-cell fuse");
             line = m_pin_in(first->source);
@@ -1405,18 +1597,18 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
             int h;
             for (i = 0; i < DIE->noe; i++)
                 if (!strcmp(DIE->oe[i].code, code) && (strcmp(DIE->oe[i].half, first->half) || strcmp(DIE->oe[i].own, "1")))
-                    refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+                    refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
             h = atoi(first->half);
             line = m_megablock_oe(mb, h);
             what = sfmt("enable line of GLBs %s of the own megablock", h ? "4-7" : "0-3");
         } else if (!strcmp(first->kind, "PT19")) {
             for (i = 0; i < DIE->noe; i++)
                 if (!strcmp(DIE->oe[i].code, code) && strcmp(DIE->oe[i].source, first->source))
-                    refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+                    refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
             line = m_megablock_oe(first->source[0], -1);
             what = sfmt("enable line of megablock %s", first->source);
         } else {
-            refuse("IO_ENABLE_CODE_UNPROVEN", sfmt("%s code %s", io, code));
+            refuse("IO_ENABLE_CODE_UNSUPPORTED", sfmt("%s code %s", io, code));
             return;
         }
         inv1 = !strcmp(first->inv, "1");
@@ -1427,17 +1619,7 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
             gnew1(oe, OP_NOT, line);
         }
     }
-    pin = m_pin_in(io);
-    {
-        char *p = vid(NET[pin].name + 4);
-        for (i = 0; i < NPINS; i++)
-            if (!strcmp(PINS[i].pin, p)) break;
-        if (i == NPINS) {
-            if (NPINS == CAPPINS) { CAPPINS = CAPPINS * 2 + 64; PINS = xrealloc(PINS, (size_t)CAPPINS * sizeof *PINS); }
-            NPINS++;
-        }
-        PINS[i].pin = p; PINS[i].v = v; PINS[i].oe = oe;
-    }
+    pin_set(io, v, oe);
 }
 
 static void build_model(void)
@@ -1834,7 +2016,7 @@ static char *emit_abel(const char *module)
                 const struct stor s = STOR[stor_by_key(k)];
                 eq_add(n, "", 1, e_expr(s.d));
                 if (s.latch) {
-                    /* the vendor flow builds the latch gate as the inverse of the ABEL ".le" expression: le = !gate */
+                    /* the design flow builds the latch gate as the inverse of the ABEL ".le" expression: le = !gate */
                     if (NET[s.ck].op == OP_NOT) eq_add(n, ".le", 0, e_expr(NET[s.ck].ins[0]));
                     else eq_add(n, ".le", 0, sfmt("!(%s)", e_expr(s.ck)));
                 } else
@@ -1861,7 +2043,7 @@ static char *emit_abel(const char *module)
     sl_add(&src, sfmt("MODULE %s", module));
     sl_add(&src, sfmt("TITLE 'decoded from a fuse file of %s'", PART));
     for (i = 0; i < NELEC; i++)
-        sl_add(&src, sfmt("\" %s %s = %c (fuse %d): electrical option, not decoded: TABLE-ONLY name, meaning UNKNOWN, no compile could set it",
+        sl_add(&src, sfmt("\" %s %s = %c (fuse %d): electrical option, not decoded: name only, meaning UNKNOWN, no compile could set it",
                           ELEC[i].owner, ELEC[i].name, ELEC[i].v, ELEC[i].k));
     for (i = 0; i < decl.n; i++) sl_add(&src, decl.v[i]);
     sl_add(&src, "EQUATIONS");
@@ -2155,10 +2337,10 @@ static char *emit_report(void)
     sl_add(&R, sfmt("part %s, die %s, package pin file %s", PART, DIE->name, DEVFILE));
     sl_add(&R, sfmt("driven pins %d, pins read %d, GLB outputs used %d (registered %d), I/O-cell registers and latches %d",
                     NPINS, READ_PINS.n, glbn, sreg, sio));
-    sl_add(&R, "device reset pin: active low, clears every register (not written in the ABEL source: the vendor flow adds it)");
+    sl_add(&R, "device reset pin: active low, clears every register (not written in the ABEL source: the design flow adds it)");
     if (PROTECT.n)
         sl_add(&R, sfmt("latches built from gates: nodes %s; their equations are written as the fuses hold them, redundant (hazard) "
-                        "terms included; the protect list asks the vendor fitter to keep them (it removes such terms otherwise)",
+                        "terms included; the protect list asks the fitter to keep them (it removes such terms otherwise)",
                         sl_join(&PROTECT, " ")));
     else
         sl_add(&R, "latches built from gates: none");
@@ -2166,7 +2348,7 @@ static char *emit_report(void)
         sl_add(&R, sfmt("electrical options at a value no compile shows: %d fuses; they set no logic and are not decoded; "
                         "every statement of this report is about logic only", NELEC));
         for (i = 0; i < NELEC; i++)
-            sl_add(&R, sfmt("  %s %s = %c (fuse %d, row %d column %d): electrical option, not decoded: TABLE-ONLY name, meaning UNKNOWN, "
+            sl_add(&R, sfmt("  %s %s = %c (fuse %d, row %d column %d): electrical option, not decoded: name only, meaning UNKNOWN, "
                             "no compile could set it", ELEC[i].owner, ELEC[i].name, ELEC[i].v, ELEC[i].k, ELEC[i].r, ELEC[i].c));
     }
     for (i = 0; i < NWARN; i++)
@@ -2253,6 +2435,7 @@ static unsigned char *read_file(const char *path, size_t *n)
 /* ---- self-test: the program's own designs, kept as lists of programmed fuses -------------------------------- */
 struct t_self { const char *part; int qf; const unsigned short *gaps; int ngaps; unsigned long long h[6]; };
 #include "selftest_1000.h"
+#include "selftest_2000.h"
 
 static unsigned long long fnv64(const char *s)
 {
@@ -2271,9 +2454,9 @@ static unsigned long long fnv64(const char *s)
 
 static int selftest(void)
 {
-    int n = (int)(sizeof T_SELF / sizeof T_SELF[0]), i, j, bad = 0;
+    int n1 = (int)(sizeof T_SELF / sizeof T_SELF[0]), n = n1 + (int)(sizeof T_SELF_2000 / sizeof T_SELF_2000[0]) - 1, i, j, bad = 0;
     for (i = 0; i < n; i++) {
-        const struct t_self *t = &T_SELF[i];
+        const struct t_self *t = i < n1 ? &T_SELF[i] : &T_SELF_2000[i - n1];
         struct sb b = {0, 0, 0};
         char *fuses = xmalloc((size_t)t->qf + 1), line[96];
         struct result r;
@@ -2329,6 +2512,7 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "--map")) {      /* test build only: the fuse map of a die, one line per fuse */
         int k;
         for (i = 0; i < NDIES; i++) if (!strcmp(T_DIES[i].name, argv[2])) DIE = &T_DIES[i];
+        for (i = 0; i < NDIES_2000; i++) if (!strcmp(T_DIES_2000[i].name, argv[2])) DIE = &T_DIES_2000[i];
         if (!DIE) return 1;
         build_map();
         for (k = 0; k < DIE->rows * DIE->cols; k++) {
