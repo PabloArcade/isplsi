@@ -8555,7 +8555,6 @@ static const struct t_const T_CONST_p2064vs[] = {
 {"LC_CLK_FUSE1",'1'},
 {"OPENDRAIN",'1'},
 {"PULLUP",'1'},
-{"RST1",'1'},
 {0}};
 static const struct t_poolblock T_PB_p2064vs[] = {
 {0,1,0},
@@ -8970,6 +8969,7 @@ static const struct t_sem T_SEM_p2064vs[] = {
 {"GLB clock code","10111: product term 12"},
 {"GLB clock code","11110: pin Y0"},
 {"GLB reset","01: product term 19 or device reset"},
+{"GLB reset","10: product term 12 or device reset"},
 {"GLB reset","11: device reset only"},
 {"I/O enable code","0001: inverted enable line of megablock B"},
 {"I/O enable code","0101: inverted enable line of megablock A"},
@@ -22066,7 +22066,6 @@ static const struct t_zero T_ZERO_p2128vs[] = {
 static const struct t_const T_CONST_p2128vs[] = {
 {"OPENDRAIN",'1'},
 {"PULLUP",'1'},
-{"X3MFUSE1",'1'},
 {0}};
 static const struct t_poolblock T_PB_p2128vs[] = {
 {0,1,0},
@@ -22783,6 +22782,7 @@ static const struct t_sem T_SEM_p2128vs[] = {
 {"X<o>MFUSE0,1","10: XOR of two sums, output 0"},
 {"X<o>MFUSE0,1","10: XOR of two sums, output 1"},
 {"X<o>MFUSE0,1","10: XOR of two sums, output 2"},
+{"X<o>MFUSE0,1","10: XOR of two sums, output 3"},
 {"X<o>MFUSE0,1","11: no XOR term"},
 {"input 16 select","00 -> dedicated input of the megablock"},
 {"input 16 select","01 -> own O1"},
@@ -24616,7 +24616,6 @@ static const struct t_zero T_ZERO_p2128vs4[] = {
 static const struct t_const T_CONST_p2128vs4[] = {
 {"OPENDRAIN",'1'},
 {"PULLUP",'1'},
-{"X3MFUSE1",'1'},
 {0}};
 static const struct t_poolblock T_PB_p2128vs4[] = {
 {0,1,0},
@@ -25054,6 +25053,7 @@ static const struct t_sem T_SEM_p2128vs4[] = {
 {"X<o>MFUSE0,1","10: XOR of two sums, output 0"},
 {"X<o>MFUSE0,1","10: XOR of two sums, output 1"},
 {"X<o>MFUSE0,1","10: XOR of two sums, output 2"},
+{"X<o>MFUSE0,1","10: XOR of two sums, output 3"},
 {"X<o>MFUSE0,1","11: no XOR term"},
 {"input 16 select","01 -> own O1"},
 {"input 16 select","10 -> own O2"},
@@ -28410,12 +28410,12 @@ static const struct t_die T_DIES_2000[] = {
 {"p2032vd",102,80,1,T_CDF_p2032vd,T_INST_p2032vd,47,T_ABS_p2032vd,0,T_PAT_p2032vd,256,T_ZERO_p2032vd,T_CONST_p2032vd,6,T_PB_p2032vd,4,T_DED_p2032vd,48,T_CLK_p2032vd,0,T_OE_p2032vd,5,T_IN_p2032vd,1,T_OUT_p2032vd,2,T_PIN_p2032vd,374,{1,1,1,1},{"le2032_44j","le2032_44t","le2032_48t"},1,0,32,T_CLK2_p2032vd,T_SEL_p2032vd,T_SEM_p2032vd,T_IOCLS_p2032vd,T_SUP_p2032vd},
 {"p2064",118,160,1,T_CDF_p2064,T_INST_p2064,91,T_ABS_p2064,0,T_PAT_p2064,512,T_ZERO_p2064,T_CONST_p2064,2,T_PB_p2064,8,T_DED_p2064,89,T_CLK_p2064,0,T_OE_p2064,8,T_IN_p2064,1,T_OUT_p2064,2,T_PIN_p2064,138,{1,1,1,1},{"la2064_84j","la2064_100t",""},1,0,32,T_CLK2_p2064,T_SEL_p2064,T_SEM_p2064,T_IOCLS_p2064,T_SUP_p2064},
 {"p2064vd",118,160,1,T_CDF_p2064vd,T_INST_p2064vd,91,T_ABS_p2064vd,0,T_PAT_p2064vd,512,T_ZERO_p2064vd,T_CONST_p2064vd,2,T_PB_p2064vd,8,T_DED_p2064vd,94,T_CLK_p2064vd,0,T_OE_p2064vd,8,T_IN_p2064vd,1,T_OUT_p2064vd,2,T_PIN_p2064vd,414,{1,1,1,1},{"le2064_100t","lve2064_100b","lve2064_84j"},1,0,32,T_CLK2_p2064vd,T_SEL_p2064vd,T_SEM_p2064vd,T_IOCLS_p2064vd,T_SUP_p2064vd},
-{"p2064vs",110,160,1,T_CDF_p2064vs,T_INST_p2064vs,56,T_ABS_p2064vs,0,T_PAT_p2064vs,384,T_ZERO_p2064vs,T_CONST_p2064vs,5,T_PB_p2064vs,6,T_DED_p2064vs,92,T_CLK_p2064vs,0,T_OE_p2064vs,8,T_IN_p2064vs,1,T_OUT_p2064vs,2,T_PIN_p2064vs,144,{1,1,1,1},{"lve2064_44j","lve2064_44t","lvl2064_44j"},1,1,16,T_CLK2_p2064vs,T_SEL_p2064vs,T_SEM_p2064vs,T_IOCLS_p2064vs,T_SUP_p2064vs},
+{"p2064vs",110,160,1,T_CDF_p2064vs,T_INST_p2064vs,56,T_ABS_p2064vs,0,T_PAT_p2064vs,384,T_ZERO_p2064vs,T_CONST_p2064vs,4,T_PB_p2064vs,6,T_DED_p2064vs,92,T_CLK_p2064vs,0,T_OE_p2064vs,8,T_IN_p2064vs,1,T_OUT_p2064vs,2,T_PIN_p2064vs,144,{1,1,1,1},{"lve2064_44j","lve2064_44t","lvl2064_44j"},1,1,16,T_CLK2_p2064vs,T_SEL_p2064vs,T_SEM_p2064vs,T_IOCLS_p2064vs,T_SUP_p2064vs},
 {"p2096",134,240,1,T_CDF_p2096,T_INST_p2096,133,T_ABS_p2096,0,T_PAT_p2096,768,T_ZERO_p2096,T_CONST_p2096,2,T_PB_p2096,12,T_DED_p2096,154,T_CLK_p2096,0,T_OE_p2096,10,T_IN_p2096,1,T_OUT_p2096,2,T_PIN_p2096,208,{1,1,1,1},{"la2096_128q","la2096_128t",""},1,0,32,T_CLK2_p2096,T_SEL_p2096,T_SEM_p2096,T_IOCLS_p2096,T_SUP_p2096},
 {"p2096vd",134,240,1,T_CDF_p2096vd,T_INST_p2096vd,133,T_ABS_p2096vd,0,T_PAT_p2096vd,768,T_ZERO_p2096vd,T_CONST_p2096vd,2,T_PB_p2096vd,12,T_DED_p2096vd,163,T_CLK_p2096vd,0,T_OE_p2096vd,10,T_IN_p2096vd,1,T_OUT_p2096vd,2,T_PIN_p2096vd,517,{1,1,1,1},{"le2096_128q","le2096_128t","lve2096_128q"},1,0,32,T_CLK2_p2096vd,T_SEL_p2096vd,T_SEM_p2096vd,T_IOCLS_p2096vd,T_SUP_p2096vd},
 {"p2128",150,320,1,T_CDF_p2128,T_INST_p2128,175,T_ABS_p2128,0,T_PAT_p2128,1024,T_ZERO_p2128,T_CONST_p2128,2,T_PB_p2128,16,T_DED_p2128,194,T_CLK_p2128,0,T_OE_p2128,12,T_IN_p2128,1,T_OUT_p2128,2,T_PIN_p2128,274,{1,1,1,1},{"la2128_160q","la2128_176t",""},1,0,32,T_CLK2_p2128,T_SEL_p2128,T_SEM_p2128,T_IOCLS_p2128,T_SUP_p2128},
 {"p2128vd",150,320,1,T_CDF_p2128vd,T_INST_p2128vd,175,T_ABS_p2128vd,0,T_PAT_p2128vd,1024,T_ZERO_p2128vd,T_CONST_p2128vd,2,T_PB_p2128vd,16,T_DED_p2128vd,231,T_CLK_p2128vd,0,T_OE_p2128vd,12,T_IN_p2128vd,1,T_OUT_p2128vd,2,T_PIN_p2128vd,959,{1,1,1,1},{"le2128_176t","lve2128_208b","lve2128_160q"},1,0,32,T_CLK2_p2128vd,T_SEL_p2128vd,T_SEM_p2128vd,T_IOCLS_p2128vd,T_SUP_p2128vd},
-{"p2128vs",134,320,1,T_CDF_p2128vs,T_INST_p2128vs,111,T_ABS_p2128vs,0,T_PAT_p2128vs,768,T_ZERO_p2128vs,T_CONST_p2128vs,3,T_PB_p2128vs,12,T_DED_p2128vs,206,T_CLK_p2128vs,0,T_OE_p2128vs,12,T_IN_p2128vs,1,T_OUT_p2128vs,2,T_PIN_p2128vs,292,{1,1,1,0},{"lve2128_100b","lve2128_100t","lvl2128_100b"},1,1,16,T_CLK2_p2128vs,T_SEL_p2128vs,T_SEM_p2128vs,T_IOCLS_p2128vs,T_SUP_p2128vs},
-{"p2128vs4",134,320,1,T_CDF_p2128vs4,T_INST_p2128vs4,107,T_ABS_p2128vs4,0,T_PAT_p2128vs4,768,T_ZERO_p2128vs4,T_CONST_p2128vs4,3,T_PB_p2128vs4,12,T_DED_p2128vs4,150,T_CLK_p2128vs4,0,T_OE_p2128vs4,12,T_IN_p2128vs4,1,T_OUT_p2128vs4,2,T_PIN_p2128vs4,69,{1,1,1,0},{"lve2128_84j","",""},1,1,16,T_CLK2_p2128vs4,T_SEL_p2128vs4,T_SEM_p2128vs4,T_IOCLS_p2128vs4,T_SUP_p2128vs4},
+{"p2128vs",134,320,1,T_CDF_p2128vs,T_INST_p2128vs,111,T_ABS_p2128vs,0,T_PAT_p2128vs,768,T_ZERO_p2128vs,T_CONST_p2128vs,2,T_PB_p2128vs,12,T_DED_p2128vs,206,T_CLK_p2128vs,0,T_OE_p2128vs,12,T_IN_p2128vs,1,T_OUT_p2128vs,2,T_PIN_p2128vs,292,{1,1,1,1},{"lve2128_100b","lve2128_100t","lvl2128_100b"},1,1,16,T_CLK2_p2128vs,T_SEL_p2128vs,T_SEM_p2128vs,T_IOCLS_p2128vs,T_SUP_p2128vs},
+{"p2128vs4",134,320,1,T_CDF_p2128vs4,T_INST_p2128vs4,107,T_ABS_p2128vs4,0,T_PAT_p2128vs4,768,T_ZERO_p2128vs4,T_CONST_p2128vs4,2,T_PB_p2128vs4,12,T_DED_p2128vs4,150,T_CLK_p2128vs4,0,T_OE_p2128vs4,12,T_IN_p2128vs4,1,T_OUT_p2128vs4,2,T_PIN_p2128vs4,69,{1,1,1,1},{"lve2128_84j","",""},1,1,16,T_CLK2_p2128vs4,T_SEL_p2128vs4,T_SEM_p2128vs4,T_IOCLS_p2128vs4,T_SUP_p2128vs4},
 {"p2192vse",158,480,1,T_CDF_p2192vse,T_INST_p2192vse,163,T_ABS_p2192vse,0,T_PAT_p2192vse,1152,T_ZERO_p2192vse,T_CONST_p2192vse,2,T_PB_p2192vse,18,T_DED_p2192vse,325,T_CLK_p2192vse,0,T_OE_p2192vse,16,T_IN_p2192vse,1,T_OUT_p2192vse,2,T_PIN_p2192vse,430,{1,1,1,1},{"lve2192_144b","lve2192_128t","lvl2192_144b"},1,0,16,T_CLK2_p2192vse,T_SEL_p2192vse,T_SEM_p2192vse,T_IOCLS_p2192vse,T_SUP_p2192vse},
 };

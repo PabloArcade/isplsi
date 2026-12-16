@@ -21,7 +21,7 @@
  * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file LICENSE.
  */
 #define TOOL "isplsidump"
-#define VERSION "0.91"
+#define VERSION "0.92"
 
 #define __USE_MINGW_ANSI_STDIO 1
 #include <ctype.h>
