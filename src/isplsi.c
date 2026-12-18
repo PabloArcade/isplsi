@@ -21,7 +21,7 @@
  * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file LICENSE.
  */
 #define TOOL "isplsidump"
-#define VERSION "0.92"
+#define VERSION "0.93"
 
 #define __USE_MINGW_ANSI_STDIO 1
 #include <ctype.h>
@@ -56,6 +56,7 @@ struct t_pin { const char *dev, *cell, *pin; };
 struct t_clk2 { const char *code, *source, *inv; };
 struct t_sel { const char *cls, *code, *glb, *out; };
 struct t_sem { const char *rule, *value; };
+struct t_open { const char *dev, *name; int row, col; char value; };     /* name: fuse, "" = position row/col, "@<pin>" = programming pin */
 struct t_die {
     const char *name; int rows, cols, e;
     const struct t_cdfuse *cdf; const struct t_inst *inst; int ninst;
@@ -72,6 +73,8 @@ struct t_die {
 };
 #include "tables_1000.h"
 #include "tables_2000.h"
+#define NOPEN ((int)(sizeof T_OPEN / sizeof T_OPEN[0]) - 1)
+#define NOPEN_2000 ((int)(sizeof T_OPEN_2000 / sizeof T_OPEN_2000[0]) - 1)
 #define NPARTS ((int)(sizeof T_PARTS / sizeof T_PARTS[0]) - 1)
 #define NDIES ((int)(sizeof T_DIES / sizeof T_DIES[0]))
 #define NDIES_2000 ((int)(sizeof T_DIES_2000 / sizeof T_DIES_2000[0]))
@@ -258,6 +261,9 @@ static const char **IOS; static int NIO;
 static struct orp *ORPS; static int NORP, CAPORP;
 static struct elec *ELEC; static int NELEC, CAPELEC;
 static int GOE0_PROGRAMMED;
+static int RESET_OFF;                                  /* the pin RESET/Y1 is a clock input, no device reset */
+static struct sl OD_CELLS, BY_CELLS;                   /* I/O cells: open-drain output; output routing bypass */
+static struct sl OD_PINS, BY_PINS, PROPS; static const char *OD_IDLE;
 
 static struct owner *owner_of(const char *name, int make)
 {
@@ -569,6 +575,31 @@ static void fuse_string(const unsigned char *t, size_t n, char **out, size_t *ou
     *out = f; *outn = len;
 }
 
+/* a fuse that has one value in most packages and is read at its other value in this one */
+static int is_open(const char *name, int r, int c, char v)
+{
+    const struct t_open *t = DIE->k2 ? T_OPEN_2000 : T_OPEN;
+    int i, n = DIE->k2 ? NOPEN_2000 : NOPEN;
+    for (i = 0; i < n; i++)
+        if (!strcmp(t[i].dev, DEVFILE) && (!v || t[i].value == v) && (name ? !strcmp(t[i].name, name) : !t[i].name[0] && t[i].row == r && t[i].col == c))
+            return 1;
+    return 0;
+}
+
+/* does a named fuse of the file stand at such a value?  The reset fuse without a name is read only beside one */
+static int open_item(const struct t_die *d, const char *f, size_t n, int cols)
+{
+    size_t k;
+    int i;
+    for (k = 0; k < n; k++) {
+        const struct cell *ce = &CELL[(k / (size_t)cols) * (size_t)cols + (size_t)jed_col((int)(k % (size_t)cols))];
+        if (!ce->used || !ce->name) continue;
+        for (i = 0; i < d->ncst; i++)
+            if (!strcmp(d->cst[i].name, ce->name) && f[k] != d->cst[i].value && is_open(ce->name, 0, 0, f[k])) return 1;
+    }
+    return 0;
+}
+
 static void read_device(const unsigned char *raw, size_t rawn, const char *part_arg)
 {
     const unsigned char *p2 = memchr(raw, 2, rawn), *p3 = memchr(raw, 3, rawn), *body, *m;
@@ -696,7 +727,8 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
                 int zero = 0;
                 for (i = 0; d->zero[i].row >= 0; i++)
                     if (d->zero[i].row == r && d->zero[i].col == c) zero = 1;
-                if ((ch == '0') != zero) refuse(sfmt("CONSTANT_FUSE_UNNAMED_R%d_C%d", r, c), sfmt("value %c", ch));
+                if (is_open(NULL, r, c, ch) && open_item(d, F, flen, cols)) RESET_OFF = 1;
+                else if ((ch == '0') != zero) refuse(sfmt("CONSTANT_FUSE_UNNAMED_R%d_C%d", r, c), sfmt("value %c", ch));
             }
             continue;
         }
@@ -739,7 +771,11 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
             for (i = 0, j = -1; i < d->ncst; i++)
                 if (!strcmp(d->cst[i].name, nm)) j = i;
             if (j >= 0 && ch != d->cst[j].value) {
-                if (!strcmp(nm, "PULLUP") || !strcmp(nm, "SLEWFUSE")) {
+                if (is_open(nm, 0, 0, ch)) {
+                    if (!strcmp(nm, "OPENDRAIN")) sl_add(&OD_CELLS, (char *)ce->owner);
+                    else if (starts(nm, "IOOFUSE")) sl_add(&BY_CELLS, (char *)ce->owner);
+                    else if (!strcmp(nm, "RESETFUSE")) RESET_OFF = 1;
+                } else if (!strcmp(nm, "PULLUP") || !strcmp(nm, "SLEWFUSE")) {
                     /* an electrical option (pull-up, slew) away from its usual value: listed, never decoded */
                     if (NELEC == CAPELEC) { CAPELEC = CAPELEC * 2 + 64; ELEC = xrealloc(ELEC, (size_t)CAPELEC * sizeof *ELEC); }
                     ELEC[NELEC].owner = ce->owner; ELEC[NELEC].name = nm; ELEC[NELEC].v = ch;
@@ -929,6 +965,10 @@ static int m_xreset(void)
 {
     char v = cfg_get("die", "RESETFUSE");
     int n;
+    if (RESET_OFF) {
+        use("device reset", "switched off: the pin RESET/Y1 is a clock input");
+        return N1;
+    }
     if (v && v != '1') refuse("CONSTANT_FUSE_RESETFUSE", "");
     n = sym("xreset");
     NET[n].input = 1;
@@ -1469,6 +1509,13 @@ static void m_io_out_2000(int n, const char *io)
         }
     if (npol != 1) refuse("IO_OUTPUT_CODE_UNSUPPORTED", sfmt("%s code %s", io, ocode));
     scode = io_code(io, pre_s);
+    if ((!strcmp(scode, "11111111") || !strcmp(scode, "10101111") || !strcmp(scode, "10011111")) && is_open("IOSIDFUSE2", 0, 0, 0)) {
+        /* direct path of the 8-fuse selector: cell n takes output n mod 4 of GLB n div 4 */
+        use("output selector", sfmt("code %s: direct path, output n mod 4 of GLB n div 4", scode));
+        sl_set(&BY_PINS, vid(NET[m_pin_in(io)].name + 4));
+        gi = sfmt("%d", n % PER_MB / 4); o = sfmt("%d", n % 4);
+        goto selected;
+    }
     cl = DIE->iocls[n];
     for (i = 0; DIE->sel[i].cls; i++) {
         const struct t_sel *r = &DIE->sel[i];
@@ -1490,6 +1537,7 @@ static void m_io_out_2000(int n, const char *io)
     if (!gi[0] || gi[i]) refuse("OUTPUT_SELECTOR_CODE_UNSUPPORTED", sfmt("%s code %s (%s)", io, scode, gi));
     use("output selector", sfmt("band and half %c%c code %s: GLB %s of the megablock", cl[0], cl[1], scode, gi));
     use("output selector", sfmt("cell class %s: output %s", cl, o));
+selected:
     v = m_glb_fb(sfmt("%c%s", 65 + n / PER_MB, gi), atoi(o));
     use("I/O output code", sfmt("%s: pin = %s GLB output", ocode, !strcmp(pol, "inv") ? "inverted" : "the"));
     if (!strcmp(pol, "inv")) {
@@ -1554,6 +1602,7 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
     if (!strcmp(first->beh, "never")) {
         use("I/O enable code", sfmt("%s: never (input pin)", code));
         if (nsrc) refuse("OUTPUT_ROUTED_TO_INPUT_CELL", io);
+        if (sl_has(&BY_CELLS, io)) refuse(is_open("IOOFUSE", 0, 0, 0) ? "CONSTANT_FUSE_IOOFUSE" : "CONSTANT_FUSE_IOOFUSE0", sfmt("%s does not drive its pin", io));
         return;
     }
     ocode = io_code(io, pre_o);
@@ -1563,9 +1612,18 @@ static void m_io_out(int n)                    /* build the pin driver of I/O ce
             else if (strcmp(pol, DIE->out[i].pol)) npol = 2;
         }
     if (npol != 1) refuse("IO_OUTPUT_CODE_UNSUPPORTED", sfmt("%s code %s", io, ocode));
-    if (nsrc != 1) refuse("OUTPUT_ROUTING_COUNT", sfmt("%s has %d routing fuses", io, nsrc));
-    use("output routing", "one fuse: GLB output to the I/O cell");
-    v = m_glb_fb(src->glb, src->out);
+    if (sl_has(&BY_CELLS, io)) {
+        /* bypass of the output routing: cells 2j and 2j+1 of a megablock take outputs 2, 3 (j even) or 0, 1 (j odd) of GLB j */
+        int k = n % 16, o = k % 2 + (k / 2 % 2 ? 0 : 2);
+        if (nsrc) refuse("OUTPUT_ROUTING_COUNT", sfmt("%s has %d routing fuses beside the bypass", io, nsrc));
+        use("output bypass", sfmt("I/O cell %d of a megablock: output %d of GLB %d", k, o, k / 2));
+        sl_set(&BY_PINS, vid(NET[m_pin_in(io)].name + 4));
+        v = m_glb_fb(sfmt("%c%d", mb, k / 2), o);
+    } else {
+        if (nsrc != 1) refuse("OUTPUT_ROUTING_COUNT", sfmt("%s has %d routing fuses", io, nsrc));
+        use("output routing", "one fuse: GLB output to the I/O cell");
+        v = m_glb_fb(src->glb, src->out);
+    }
     use("I/O output code", sfmt("%s: pin = %s GLB output", ocode, !strcmp(pol, "inv") ? "inverted" : "the"));
     if (!strcmp(pol, "inv")) {
         int x = symf("%s_OUTN", io);
@@ -1626,8 +1684,23 @@ static void build_model(void)
 {
     int n;
     N0 = sym("0"); N1 = sym("1"); NPEND = sym("__pending");
-    for (n = 0; n < NIO; n++) m_io_out(n);
+    for (n = 0; n < NIO; n++) {
+        int before = NPINS;
+        m_io_out(n);
+        if (!sl_has(&OD_CELLS, IOS[n])) continue;
+        if (NPINS == before) {
+            if (!OD_IDLE || strcmp(IOS[n], OD_IDLE) < 0) OD_IDLE = IOS[n];
+            continue;
+        }
+        use("OPENDRAIN", "0: open-drain output");
+        sl_set(&OD_PINS, PINS[NPINS - 1].pin);
+    }
     if (!NPINS) refuse("NO_OUTPUT", "no I/O cell drives its pin");
+    if (OD_IDLE) {                             /* the option of the whole design sets the fuse of every used pin, inputs too */
+        if (OD_PINS.n != NPINS)
+            refuse("CONSTANT_FUSE_OPENDRAIN", sfmt("%s has value 0 and does not drive its pin, and not every output is open drain", OD_IDLE));
+        use("OPENDRAIN", "0 on every output and on inputs: option of the whole design");
+    }
 }
 
 /* ---- ABEL source, lists ---------------------------------------------------------------------------------- */
@@ -2040,6 +2113,17 @@ static char *emit_abel(const char *module)
     if (NNODES > 1) qsort(NODES, (size_t)NNODES, sizeof *NODES, cmp_node);
     for (i = 0; i < NNODES; i++)
         sl_add(&decl, sfmt("%s node istype '%s';", NODES[i].name, NODES[i].kind == 0 ? "com,keep" : NODES[i].kind == 1 ? "reg_d" : "latch"));
+    if (RESET_OFF) sl_add(&PROPS, "Y1_AS_RESET OFF");
+    for (i = 0, j = 0; i < ALLP.n; i++)
+        if (is_open(sfmt("@%s", ALLP.v[i]), 0, 0, 0)) j = 1;
+    if (j) sl_add(&PROPS, "ISP OFF");
+    if (OD_PINS.n > 1) qsort(OD_PINS.v, (size_t)OD_PINS.n, sizeof *OD_PINS.v, cmp_len_str);
+    if (BY_PINS.n > 1) qsort(BY_PINS.v, (size_t)BY_PINS.n, sizeof *BY_PINS.v, cmp_len_str);
+    if (OD_IDLE) sl_add(&PROPS, "OPENDRAIN ON");
+    else
+        for (i = 0; i < OD_PINS.n; i++) sl_add(&PROPS, sfmt("OPENDRAIN P%s", OD_PINS.v[i]));
+    for (i = 0; i < BY_PINS.n; i++) sl_add(&PROPS, sfmt("CRIT P%s", BY_PINS.v[i]));
+    for (i = 0; i < PROPS.n; i++) sl_add(&decl, sfmt("PLSI PROPERTY '%s';", PROPS.v[i]));
     sl_add(&src, sfmt("MODULE %s", module));
     sl_add(&src, sfmt("TITLE 'decoded from a fuse file of %s'", PART));
     for (i = 0; i < NELEC; i++)
@@ -2286,13 +2370,14 @@ static char *emit_verilog(const char *module)
     for (i = 0; i < V_INPUTS.n; i++)
         if (starts(V_INPUTS.v[i], "pin_")) sl_add(&pins_in, V_INPUTS.v[i]);
     sl_sort(&pins_in);
-    sl_add(&ports, "xreset");
+    if (!RESET_OFF) sl_add(&ports, "xreset");
     for (i = 0; i < pins_in.n; i++) sl_add(&ports, sfmt("P%s", pins_in.v[i] + 4));
     for (i = 0; i < NPINS; i++)
         if (!sl_has(&pins_in, sfmt("pin_%s", fp[i].pin))) sl_add(&ports, sfmt("P%s", fp[i].pin));
-    sl_add(&L, sfmt("// delay-free model decoded from a fuse file of %s; xreset is the device reset pin (active low)", PART));
+    if (RESET_OFF) sl_add(&L, sfmt("// delay-free model decoded from a fuse file of %s; the device reset is switched off", PART));
+    else sl_add(&L, sfmt("// delay-free model decoded from a fuse file of %s; xreset is the device reset pin (active low)", PART));
     sl_add(&L, sfmt("module %s(%s);", module, sl_join(&ports, ", ")));
-    sl_add(&L, "  input xreset;");
+    if (!RESET_OFF) sl_add(&L, "  input xreset;");
     for (i = 0; i < pins_in.n; i++) {
         const char *p = pins_in.v[i] + 4;
         sl_add(&L, sfmt("  %s P%s;", pin_driven(p) ? "inout" : "input", p));
@@ -2313,7 +2398,9 @@ static char *emit_verilog(const char *module)
         } else
             sl_add(&L, sfmt("  always @* if (%s) st_%s = 1'b0; else if (%s) st_%s = %s;", fs[i].r, key, fs[i].c, key, fs[i].d));
     }
-    for (i = 0; i < NPINS; i++) sl_add(&L, sfmt("  assign P%s = (%s) ? (%s) : 1'bz;", fp[i].pin, fp[i].oe, fp[i].v));
+    for (i = 0; i < NPINS; i++)                /* an open-drain output drives 0 only */
+        if (sl_has(&OD_PINS, fp[i].pin)) sl_add(&L, sfmt("  assign P%s = ((%s) && !(%s)) ? 1'b0 : 1'bz;", fp[i].pin, fp[i].oe, fp[i].v));
+        else sl_add(&L, sfmt("  assign P%s = (%s) ? (%s) : 1'bz;", fp[i].pin, fp[i].oe, fp[i].v));
     sl_add(&L, "endmodule");
     sl_add(&L, "");
     return sl_join(&L, "\n");
@@ -2337,13 +2424,18 @@ static char *emit_report(void)
     sl_add(&R, sfmt("part %s, die %s, package pin file %s", PART, DIE->name, DEVFILE));
     sl_add(&R, sfmt("driven pins %d, pins read %d, GLB outputs used %d (registered %d), I/O-cell registers and latches %d",
                     NPINS, READ_PINS.n, glbn, sreg, sio));
-    sl_add(&R, "device reset pin: active low, clears every register (not written in the ABEL source: the design flow adds it)");
+    if (RESET_OFF) sl_add(&R, "device reset: switched off; the pin RESET/Y1 is the clock input Y1 (fitter option Y1_AS_RESET OFF)");
+    else sl_add(&R, "device reset pin: active low, clears every register (not written in the ABEL source: the design flow adds it)");
     if (PROTECT.n)
         sl_add(&R, sfmt("latches built from gates: nodes %s; their equations are written as the fuses hold them, redundant (hazard) "
                         "terms included; the protect list asks the fitter to keep them (it removes such terms otherwise)",
                         sl_join(&PROTECT, " ")));
     else
         sl_add(&R, "latches built from gates: none");
+    if (PROPS.n) {
+        sl_add(&R, "fitter attributes (PLSI PROPERTY lines of the ABEL source; a refit needs them):");
+        for (i = 0; i < PROPS.n; i++) sl_add(&R, sfmt("  %s", PROPS.v[i]));
+    }
     if (NELEC) {
         sl_add(&R, sfmt("electrical options at a value no compile shows: %d fuses; they set no logic and are not decoded; "
                         "every statement of this report is about logic only", NELEC));
@@ -2370,7 +2462,9 @@ static void reset_state(void)
 {
     DIE = NULL; PART = DEVFILE = NULL; F = NULL; CELL = NULL; GLB_UP = GLB_LO = NULL; POOLROW = NULL; POOLMAP = NULL;
     OWN = NULL; NOWN = CAPOWN = 0; GLBS = NULL; NGLB = 0; IOS = NULL; NIO = 0; ORPS = NULL; NORP = CAPORP = 0;
-    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0;
+    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0; RESET_OFF = 0; OD_IDLE = NULL;
+    memset(&OD_CELLS, 0, sizeof OD_CELLS); memset(&BY_CELLS, 0, sizeof BY_CELLS); memset(&OD_PINS, 0, sizeof OD_PINS);
+    memset(&BY_PINS, 0, sizeof BY_PINS); memset(&PROPS, 0, sizeof PROPS);
     NET = NULL; NNET = CAPNET = 0; HASH = NULL; HCAP = 0; STOR = NULL; NSTOR = CAPSTOR = 0; PINS = NULL; NPINS = CAPPINS = 0;
     USED = NULL; NUSED = CAPUSED = 0; NODES = NULL; NNODES = CAPNODES = 0;
     memset(&READ_PINS, 0, sizeof READ_PINS); memset(&PROTECT, 0, sizeof PROTECT); memset(&ALLP, 0, sizeof ALLP);

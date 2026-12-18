@@ -1960,6 +1960,10 @@ static const struct t_clock T_CLK_p1016[] = {
 {"CLK2","CLK2","10","GLB B0.O1"},
 {"IOCLK0","IOCLK0","10","GLB B0.O2"},
 {"IOCLK1","IOCLK1","01","GLB B0.O3"},
+{"CLK1","CLK1","01","pin Y1"},
+{"CLK2","CLK2","01","pin Y2"},
+{"IOCLK0","IOCLK0","01","pin Y1"},
+{"IOCLK1","IOCLK1","10","pin Y2"},
 {0}};
 static const struct t_oe T_OE_p1016[] = {
 {"000","line","1","PT19","A","0","1"},
@@ -1986,6 +1990,8 @@ static const struct t_in T_IN_p1016[] = {
 static const struct t_out T_OUT_p1016[] = {
 {"00","inv"},
 {"01","true"},
+{"11","true"},
+{"10","inv"},
 {0}};
 static const struct t_pin T_PIN_p1016[] = {
 {"l1016_44h","I3","2"},
@@ -2090,6 +2096,12 @@ static const struct t_pin T_PIN_p1016[] = {
 {"l1016_44t","IO8","19"},
 {"l1016_44t","IO9","20"},
 {"l1016_44t","Y0","5"},
+{"l1016_44j","Y1","35"},
+{"l1016_44j","Y2","33"},
+{"l1016_44h","Y1","35"},
+{"l1016_44h","Y2","33"},
+{"l1016_44t","Y1","29"},
+{"l1016_44t","Y2","27"},
 {0}};
 
 static const struct t_cdfuse T_CDF_p1024[] = {
@@ -3534,6 +3546,8 @@ static const struct t_in T_IN_p1024[] = {
 static const struct t_out T_OUT_p1024[] = {
 {"00","inv"},
 {"01","true"},
+{"10","inv"},
+{"11","true"},
 {0}};
 static const struct t_pin T_PIN_p1024[] = {
 {"l1024_100t","I4","91"},
@@ -5334,6 +5348,8 @@ static const struct t_in T_IN_p1032[] = {
 static const struct t_out T_OUT_p1032[] = {
 {"010","inv"},
 {"011","true"},
+{"110","inv"},
+{"111","true"},
 {0}};
 static const struct t_pin T_PIN_p1032[] = {
 {"l1032_100t","I4","66"},
@@ -7525,6 +7541,8 @@ static const struct t_in T_IN_p1048[] = {
 static const struct t_out T_OUT_p1048[] = {
 {"00","inv"},
 {"01","true"},
+{"11","true"},
+{"10","inv"},
 {0}};
 static const struct t_pin T_PIN_p1048[] = {
 {"l1048_120q","I10","108"},
@@ -10216,6 +10234,8 @@ static const struct t_in T_IN_p1048c[] = {
 static const struct t_out T_OUT_p1048c[] = {
 {"00","inv"},
 {"01","true"},
+{"10","inv"},
+{"11","true"},
 {0}};
 static const struct t_pin T_PIN_p1048c[] = {
 {"lc1048_128q","GOE0","64"},
@@ -11911,6 +11931,10 @@ static const struct t_clock T_CLK_p1016e[] = {
 {"CLK2","CLK2","10","GLB B0.O1"},
 {"IOCLK0","IOCLK0","10","GLB B0.O2"},
 {"IOCLK1","IOCLK1","10","GLB B0.O3"},
+{"CLK1","CLK1","01","pin Y1"},
+{"CLK2","CLK2","01","pin Y2"},
+{"IOCLK0","IOCLK0","01","pin Y1"},
+{"IOCLK1","IOCLK1","01","pin Y2"},
 {0}};
 static const struct t_oe T_OE_p1016e[] = {
 {"011111101","line","1","PT19","B","0","0"},
@@ -11947,6 +11971,8 @@ static const struct t_in T_IN_p1016e[] = {
 static const struct t_out T_OUT_p1016e[] = {
 {"10","true"},
 {"11","inv"},
+{"00","true"},
+{"01","inv"},
 {0}};
 static const struct t_pin T_PIN_p1016e[] = {
 {"le1016_44j","GOE0","2"},
@@ -12019,6 +12045,10 @@ static const struct t_pin T_PIN_p1016e[] = {
 {"le1016_44t","IO8","19"},
 {"le1016_44t","IO9","20"},
 {"le1016_44t","Y0","5"},
+{"le1016_44j","Y1","35"},
+{"le1016_44j","Y2","33"},
+{"le1016_44t","Y1","29"},
+{"le1016_44t","Y2","27"},
 {0}};
 
 static const struct t_cdfuse T_CDF_p1032e[] = {
@@ -14065,6 +14095,8 @@ static const struct t_oe T_OE_p1032e[] = {
 {"111111110","line","0","PT19","A","1","0"},
 {"111111110","line","0","PT19","A","1","1"},
 {"111111111","never","","","","",""},
+{"010111111","line","1","pin","GOE1","",""},
+{"110111111","line","0","pin","GOE1","",""},
 {0}};
 static const struct t_in T_IN_p1032e[] = {
 {"00101011","latch","1","IOCLK1"},
@@ -14080,6 +14112,8 @@ static const struct t_in T_IN_p1032e[] = {
 static const struct t_out T_OUT_p1032e[] = {
 {"10","true"},
 {"11","inv"},
+{"00","true"},
+{"01","inv"},
 {0}};
 static const struct t_pin T_PIN_p1032e[] = {
 {"le1032_100t","GOE0","66"},
@@ -14228,6 +14262,8 @@ static const struct t_pin T_PIN_p1032e[] = {
 {"le1032_84j","Y1","66"},
 {"le1032_84j","Y2","63"},
 {"le1032_84j","Y3","62"},
+{"le1032_84j","GOE1","84"},
+{"le1032_100t","GOE1","87"},
 {0}};
 
 static const struct t_cdfuse T_CDF_p1048e[] = {
@@ -16765,6 +16801,7 @@ static const struct t_clock T_CLK_p1048e[] = {
 {"IOCLK0","IOCLK0","110","GLB D0.O2"},
 {"IOCLK1","IOCLK1","101","pin Y3"},
 {"IOCLK1","IOCLK1","110","GLB D0.O3"},
+{"IOCLK1","IOCLK1","011","pin Y2"},
 {0}};
 static const struct t_oe T_OE_p1048e[] = {
 {"011011111","line","1","PT19","F","0","0"},
@@ -16834,6 +16871,8 @@ static const struct t_in T_IN_p1048e[] = {
 static const struct t_out T_OUT_p1048e[] = {
 {"10","true"},
 {"11","inv"},
+{"00","true"},
+{"01","inv"},
 {0}};
 static const struct t_pin T_PIN_p1048e[] = {
 {"le1048_128q","GOE0","64"},
@@ -17057,13 +17096,18 @@ static const struct t_pin T_PIN_p1048e[] = {
 {"le1048_128t","Y3","79"},
 {0}};
 
+static const struct t_open T_OPEN[] = {
+{"lc1048_128q","IOOFUSE0",0,0,'1'},
+{"lc1048_133g","IOOFUSE0",0,0,'1'},
+{0,"",0,0,0}};
+
 static const struct t_die T_DIES[] = {
-{"p1016",96,160,0,T_CDF_p1016,T_INST_p1016,56,T_ABS_p1016,41,T_PAT_p1016,192,T_ZERO_p1016,T_CONST_p1016,10,T_PB_p1016,6,T_DED_p1016,90,T_CLK_p1016,4,T_OE_p1016,10,T_IN_p1016,8,T_OUT_p1016,2,T_PIN_p1016,102,{1,1,1,1},{"l1016_44j","l1016_44h","l1016_44t"},0,0,0,0,0,0,0,0},
-{"p1024",102,240,0,T_CDF_p1024,T_INST_p1024,84,T_ABS_p1024,40,T_PAT_p1024,288,T_ZERO_p1024,T_CONST_p1024,5,T_PB_p1024,9,T_DED_p1024,140,T_CLK_p1024,10,T_OE_p1024,14,T_IN_p1024,9,T_OUT_p1024,2,T_PIN_p1024,162,{1,1,1,1},{"l1024_100t","l1024_68h","l1024_68j"},0,0,0,0,0,0,0,0},
-{"p1032",108,320,0,T_CDF_p1032,T_INST_p1032,110,T_ABS_p1032,44,T_PAT_p1032,384,T_ZERO_p1032,T_CONST_p1032,5,T_PB_p1032,12,T_DED_p1032,195,T_CLK_p1032,13,T_OE_p1032,18,T_IN_p1032,9,T_OUT_p1032,2,T_PIN_p1032,216,{1,1,1,1},{"l1032_100t","l1032_84g","l1032_84j"},0,0,0,0,0,0,0,0},
-{"p1048",120,480,0,T_CDF_p1048,T_INST_p1048,160,T_ABS_p1048,40,T_PAT_p1048,576,T_ZERO_p1048,T_CONST_p1048,4,T_PB_p1048,18,T_DED_p1048,286,T_CLK_p1048,9,T_OE_p1048,26,T_IN_p1048,9,T_OUT_p1048,2,T_PIN_p1048,106,{1,1,1,1},{"l1048_120q","",""},0,0,0,0,0,0,0,0},
-{"p1048c",156,480,0,T_CDF_p1048c,T_INST_p1048c,164,T_ABS_p1048c,40,T_PAT_p1048c,1152,T_ZERO_p1048c,T_CONST_p1048c,5,T_PB_p1048c,18,T_DED_p1048c,309,T_CLK_p1048c,10,T_OE_p1048c,30,T_IN_p1048c,9,T_OUT_p1048c,2,T_PIN_p1048c,219,{1,1,1,1},{"lc1048_133g","lc1048_128q",""},0,0,0,0,0,0,0,0},
-{"p1016e",110,160,1,T_CDF_p1016e,T_INST_p1016e,56,T_ABS_p1016e,73,T_PAT_p1016e,384,T_ZERO_p1016e,T_CONST_p1016e,14,T_PB_p1016e,6,T_DED_p1016e,80,T_CLK_p1016e,4,T_OE_p1016e,19,T_IN_p1016e,9,T_OUT_p1016e,2,T_PIN_p1016e,70,{1,1,1,1},{"le1016_44j","le1016_44t",""},0,0,0,0,0,0,0,0},
-{"p1032e",134,320,1,T_CDF_p1032e,T_INST_p1032e,110,T_ABS_p1032e,74,T_PAT_p1032e,768,T_ZERO_p1032e,T_CONST_p1032e,8,T_PB_p1032e,12,T_DED_p1032e,172,T_CLK_p1032e,9,T_OE_p1032e,34,T_IN_p1032e,9,T_OUT_p1032e,2,T_PIN_p1032e,146,{1,1,1,1},{"le1032_100t","le1032_84j",""},0,0,0,0,0,0,0,0},
-{"p1048e",158,480,1,T_CDF_p1048e,T_INST_p1048e,164,T_ABS_p1048e,74,T_PAT_p1048e,1152,T_ZERO_p1048e,T_CONST_p1048e,5,T_PB_p1048e,18,T_DED_p1048e,258,T_CLK_p1048e,9,T_OE_p1048e,52,T_IN_p1048e,9,T_OUT_p1048e,2,T_PIN_p1048e,219,{1,1,1,1},{"le1048_128q","le1048_128t",""},0,0,0,0,0,0,0,0},
+{"p1016",96,160,0,T_CDF_p1016,T_INST_p1016,56,T_ABS_p1016,41,T_PAT_p1016,192,T_ZERO_p1016,T_CONST_p1016,10,T_PB_p1016,6,T_DED_p1016,90,T_CLK_p1016,8,T_OE_p1016,10,T_IN_p1016,8,T_OUT_p1016,4,T_PIN_p1016,108,{1,1,1,1},{"l1016_44j","l1016_44h","l1016_44t"},0,0,0,0,0,0,0,0},
+{"p1024",102,240,0,T_CDF_p1024,T_INST_p1024,84,T_ABS_p1024,40,T_PAT_p1024,288,T_ZERO_p1024,T_CONST_p1024,5,T_PB_p1024,9,T_DED_p1024,140,T_CLK_p1024,10,T_OE_p1024,14,T_IN_p1024,9,T_OUT_p1024,4,T_PIN_p1024,162,{1,1,1,1},{"l1024_100t","l1024_68h","l1024_68j"},0,0,0,0,0,0,0,0},
+{"p1032",108,320,0,T_CDF_p1032,T_INST_p1032,110,T_ABS_p1032,44,T_PAT_p1032,384,T_ZERO_p1032,T_CONST_p1032,5,T_PB_p1032,12,T_DED_p1032,195,T_CLK_p1032,13,T_OE_p1032,18,T_IN_p1032,9,T_OUT_p1032,4,T_PIN_p1032,216,{1,1,1,1},{"l1032_100t","l1032_84g","l1032_84j"},0,0,0,0,0,0,0,0},
+{"p1048",120,480,0,T_CDF_p1048,T_INST_p1048,160,T_ABS_p1048,40,T_PAT_p1048,576,T_ZERO_p1048,T_CONST_p1048,4,T_PB_p1048,18,T_DED_p1048,286,T_CLK_p1048,9,T_OE_p1048,26,T_IN_p1048,9,T_OUT_p1048,4,T_PIN_p1048,106,{1,1,1,1},{"l1048_120q","",""},0,0,0,0,0,0,0,0},
+{"p1048c",156,480,0,T_CDF_p1048c,T_INST_p1048c,164,T_ABS_p1048c,40,T_PAT_p1048c,1152,T_ZERO_p1048c,T_CONST_p1048c,5,T_PB_p1048c,18,T_DED_p1048c,309,T_CLK_p1048c,10,T_OE_p1048c,30,T_IN_p1048c,9,T_OUT_p1048c,4,T_PIN_p1048c,219,{1,1,1,1},{"lc1048_133g","lc1048_128q",""},0,0,0,0,0,0,0,0},
+{"p1016e",110,160,1,T_CDF_p1016e,T_INST_p1016e,56,T_ABS_p1016e,73,T_PAT_p1016e,384,T_ZERO_p1016e,T_CONST_p1016e,14,T_PB_p1016e,6,T_DED_p1016e,80,T_CLK_p1016e,8,T_OE_p1016e,19,T_IN_p1016e,9,T_OUT_p1016e,4,T_PIN_p1016e,74,{1,1,1,1},{"le1016_44j","le1016_44t",""},0,0,0,0,0,0,0,0},
+{"p1032e",134,320,1,T_CDF_p1032e,T_INST_p1032e,110,T_ABS_p1032e,74,T_PAT_p1032e,768,T_ZERO_p1032e,T_CONST_p1032e,8,T_PB_p1032e,12,T_DED_p1032e,172,T_CLK_p1032e,9,T_OE_p1032e,36,T_IN_p1032e,9,T_OUT_p1032e,4,T_PIN_p1032e,148,{1,1,1,1},{"le1032_100t","le1032_84j",""},0,0,0,0,0,0,0,0},
+{"p1048e",158,480,1,T_CDF_p1048e,T_INST_p1048e,164,T_ABS_p1048e,74,T_PAT_p1048e,1152,T_ZERO_p1048e,T_CONST_p1048e,5,T_PB_p1048e,18,T_DED_p1048e,258,T_CLK_p1048e,10,T_OE_p1048e,52,T_IN_p1048e,9,T_OUT_p1048e,4,T_PIN_p1048e,219,{1,1,1,1},{"le1048_128q","le1048_128t",""},0,0,0,0,0,0,0,0},
 };
