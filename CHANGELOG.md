@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.95
+
+- Fewer refused files: 1048.
+
 ## v0.94
 
 - Fewer refused files: 1016, 1016E, 1024, 1032, 1032E, 1048E, 2032A, 2032E, 2032VE, 2032VL, 2064E, 2064VE,
