@@ -1,4 +1,4 @@
-# isplsidump v0.95 -- source
+# isplsidump v0.96 -- source
 
 Lattice ispLSI 1000 / 1000E (ispLSI 1016, 1024, 1032, 1048, 1048C, 1016E, 1032E, 1048E) and ispLSI 2000 /
 2000E / 2000VE / 2000VL (ispLSI 2032, 2064, 2096, 2128, 2192) fuse map decompiler by Darksoft. Reads one JEDEC
@@ -38,6 +38,7 @@ isplsidump --selftest
   (active low).
 - **`REPORT.txt`** lists what was read and the warnings. For a refused file it holds `REFUSED <name>` and one
   line of detail, and no other file is written.
+- `REPORT.txt` shows the user electronic signature (`UES`) when the file carries one.
 - Open-drain outputs are written as `PLSI PROPERTY` lines in the ABEL source and listed in `REPORT.txt`.
 - **--selftest** decodes 59 built-in designs, all dies, and compares the output.
 - **--version** prints the version.
@@ -46,7 +47,7 @@ The part comes from the file: the `PART NAME` line of the JEDEC header. `--part`
 not. A JEDEC file read back from a programmer usually has no part name: give `--part`. `<module>` defaults to
 `dec`.
 
-The banner `isplsidump v0.95 by Darksoft. Use at your own risk.` goes to standard error on every run.
+The banner `isplsidump v0.96 by Darksoft. Use at your own risk.` goes to standard error on every run.
 In the output `P<n>` is package pin n, `N_<glb>_O<n>` is output n of GLB `<glb>` and `N_IO<n>` is the input
 register or latch of I/O cell n. The device reset pin clears every register and is not written in the ABEL
 source.

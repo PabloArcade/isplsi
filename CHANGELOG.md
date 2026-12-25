@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.96
+
+- `REPORT.txt` shows the user electronic signature (UES) of a file.
+
 ## v0.95
 
 - Fewer refused files: 1048.

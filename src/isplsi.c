@@ -21,7 +21,7 @@
  * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file LICENSE.
  */
 #define TOOL "isplsidump"
-#define VERSION "0.95"
+#define VERSION "0.96"
 
 #define __USE_MINGW_ANSI_STDIO 1
 #include <ctype.h>
@@ -71,6 +71,7 @@ struct t_die {
     const struct t_clk2 *clk2; const struct t_sel *sel; const struct t_sem *sem;
     const char *const *iocls; const char *const *sup2;
 };
+struct t_ues { const char *die; int len; };      /* digits of the field U of a die (user electronic signature) */
 #include "tables_1000.h"
 #include "tables_2000.h"
 #define NOPEN ((int)(sizeof T_OPEN / sizeof T_OPEN[0]) - 1)
@@ -261,6 +262,7 @@ static const char **IOS; static int NIO;
 static struct orp *ORPS; static int NORP, CAPORP;
 static struct elec *ELEC; static int NELEC, CAPELEC;
 static int GOE0_PROGRAMMED;
+static char *UES;                                      /* the digits of the field U, or NULL */
 static int RESET_OFF;                                  /* the pin RESET/Y1 is a clock input, no device reset */
 static struct sl OD_CELLS, BY_CELLS;                   /* I/O cells: open-drain output; output routing bypass */
 static struct sl OD_PINS, BY_PINS, PROPS; static const char *OD_IDLE;
@@ -600,6 +602,32 @@ static int open_item(const struct t_die *d, const char *f, size_t n, int cols)
     return 0;
 }
 
+static const unsigned char *ues_form(const unsigned char *t, size_t n, size_t *nbits)
+{
+    /* the end of the body, read backwards: '*' C and four hexadecimal digits '*' the note '*' U binary digits '*',
+       white space allowed before each '*', after it and at the end; -> the first digit, or NULL */
+    static const char note[] = "N User Electronic Signature Data";
+    size_t e = n, l = sizeof note - 1, b;
+#define WS_BACK while (e > 0 && space_u(t[e - 1])) e--
+#define STAR_BACK if (e == 0 || t[e - 1] != '*') return NULL; e--
+    WS_BACK; STAR_BACK; WS_BACK;
+    b = e;                                          /* the digits; a long field is written over several lines */
+    while (b > 0 && (t[b - 1] == '0' || t[b - 1] == '1' || space_u(t[b - 1]))) b--;
+    if (b == e || b == 0 || t[b - 1] != 'U' || space_u(t[b])) return NULL;
+    *nbits = e - b;                                 /* with the white space between the digits */
+    e = b - 1;
+    WS_BACK; STAR_BACK; WS_BACK;
+    if (e < l || memcmp(t + e - l, note, l)) return NULL;
+    e -= l;
+    WS_BACK; STAR_BACK; WS_BACK;
+    if (e < 5 || t[e - 5] != 'C' || !is_hex(t[e - 4]) || !is_hex(t[e - 3]) || !is_hex(t[e - 2]) || !is_hex(t[e - 1])) return NULL;
+    e -= 5;
+    WS_BACK; STAR_BACK;
+#undef WS_BACK
+#undef STAR_BACK
+    return t + b;
+}
+
 static void read_device(const unsigned char *raw, size_t rawn, const char *part_arg)
 {
     const unsigned char *p2 = memchr(raw, 2, rawn), *p3 = memchr(raw, 3, rawn), *body, *m;
@@ -676,8 +704,35 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
         stated = strtoul(hex, NULL, 16);
         if ((s & 0xffff) != stated) refuse("FUSE_CHECKSUM", sfmt("stated %s, computed %04lX", hex, s & 0xffff));
     }
-    if (find_star(body, bodyn, "U0", &after) || find_star(body, bodyn, "U1", &after) || find_star(body, bodyn, "N User Electronic", &after))
-        refuse("UES_FIELD_UNSUPPORTED", "the file carries a U field");
+    {
+        /* user electronic signature: read only on a die whose field U is known, and only written as: after the field C
+           the note "N User Electronic Signature Data" and one field U of binary digits, then the end of the file */
+        int nu = 0, nn = 0, want = 0;
+        size_t q, nb = 0;
+        const unsigned char *bits;
+        for (k = 0; k < bodyn; k++) {
+            if (body[k] != '*') continue;
+            q = k + 1;
+            while (q < bodyn && space_u(body[q])) q++;
+            if (q < bodyn && body[q] == 'U') nu++;
+            if (q + 17 <= bodyn && !memcmp(body + q, "N User Electronic", 17)) nn++;
+        }
+        if (nu || nn) {
+            for (i = 0; T_UES[i].die; i++)
+                if (!strcmp(T_UES[i].die, d->name)) want = T_UES[i].len;
+            if (!want) refuse("UES_FIELD_UNSUPPORTED", "the file carries a U field");
+            bits = ues_form(body, bodyn, &nb);
+            if (!bits || nu != 1 || nn != 1)
+                refuse("UES_FIELD_UNSUPPORTED", "the U field is not written as the note \"N User Electronic Signature Data\" and "
+                                                "one field U of binary digits after the field C at the end of the file");
+            UES = xmalloc(nb + 1);
+            for (k = 0, q = 0; k < nb; k++)
+                if (bits[k] == '0' || bits[k] == '1') UES[q++] = (char)bits[k];
+            UES[q] = 0;
+            if (q != (size_t)want)
+                refuse("UES_FIELD_UNSUPPORTED", sfmt("the U field has %lu digits; the UES of die %s has %d", (unsigned long)q, d->name, want));
+        }
+    }
     if (d->k2) {
         /* a die whose fuse files carry the 32 fuses after the array is read only with them, and with all of them 0 */
         if ((extra != 0) != (d->extra != 0))
@@ -2422,6 +2477,32 @@ static char *emit_report(void)
     for (i = 0; i < NSTOR; i++) { if (starts(STOR[i].key, "IO")) sio++; else sreg++; }
     sl_add(&R, "DECODED");
     sl_add(&R, sfmt("part %s, die %s, package pin file %s", PART, DIE->name, DEVFILE));
+    if (UES) {
+        /* the user electronic signature: hexadecimal, first digit of the field = most significant bit; the text in
+           quotes when every byte (first 8 digits = first character) is printable ASCII.  It sets no logic. */
+        size_t n = strlen(UES), k, o = 0;
+        char *ln = xmalloc(n / 4 + n / 8 + 16);
+        int printable = n % 8 == 0;
+        memcpy(ln, "UES ", 4); o = 4;
+        for (k = 0; k + 4 <= n; k += 4)
+            ln[o++] = "0123456789ABCDEF"[(UES[k] - '0') << 3 | (UES[k + 1] - '0') << 2 | (UES[k + 2] - '0') << 1 | (UES[k + 3] - '0')];
+        for (k = 0; printable && k < n; k += 8) {
+            int c = 0, q;
+            for (q = 0; q < 8; q++) c = c << 1 | (UES[k + q] - '0');
+            if (c < 32 || c > 126) printable = 0;
+        }
+        if (printable) {
+            ln[o++] = ' '; ln[o++] = '"';
+            for (k = 0; k < n; k += 8) {
+                int c = 0, q;
+                for (q = 0; q < 8; q++) c = c << 1 | (UES[k + q] - '0');
+                ln[o++] = (char)c;
+            }
+            ln[o++] = '"';
+        }
+        ln[o] = 0;
+        sl_add(&R, ln);
+    }
     sl_add(&R, sfmt("driven pins %d, pins read %d, GLB outputs used %d (registered %d), I/O-cell registers and latches %d",
                     NPINS, READ_PINS.n, glbn, sreg, sio));
     if (RESET_OFF) sl_add(&R, "device reset: switched off; the pin RESET/Y1 is the clock input Y1 (fitter option Y1_AS_RESET OFF)");
@@ -2462,7 +2543,7 @@ static void reset_state(void)
 {
     DIE = NULL; PART = DEVFILE = NULL; F = NULL; CELL = NULL; GLB_UP = GLB_LO = NULL; POOLROW = NULL; POOLMAP = NULL;
     OWN = NULL; NOWN = CAPOWN = 0; GLBS = NULL; NGLB = 0; IOS = NULL; NIO = 0; ORPS = NULL; NORP = CAPORP = 0;
-    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0; RESET_OFF = 0; OD_IDLE = NULL;
+    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0; RESET_OFF = 0; OD_IDLE = NULL; UES = NULL;
     memset(&OD_CELLS, 0, sizeof OD_CELLS); memset(&BY_CELLS, 0, sizeof BY_CELLS); memset(&OD_PINS, 0, sizeof OD_PINS);
     memset(&BY_PINS, 0, sizeof BY_PINS); memset(&PROPS, 0, sizeof PROPS);
     NET = NULL; NNET = CAPNET = 0; HASH = NULL; HCAP = 0; STOR = NULL; NSTOR = CAPSTOR = 0; PINS = NULL; NPINS = CAPPINS = 0;
@@ -2527,7 +2608,7 @@ static unsigned char *read_file(const char *path, size_t *n)
 }
 
 /* ---- self-test: the program's own designs, kept as lists of programmed fuses -------------------------------- */
-struct t_self { const char *part; int qf; const unsigned short *gaps; int ngaps; unsigned long long h[6]; };
+struct t_self { const char *part; int qf; const unsigned short *gaps; int ngaps; unsigned long long h[6]; const char *ues; };
 #include "selftest_1000.h"
 #include "selftest_2000.h"
 
@@ -2577,8 +2658,14 @@ static int selftest(void)
             sb_add(&b, fuses + k, (size_t)(t->qf - k < 64 ? t->qf - k : 64));
             sb_str(&b, "*\n");
         }
-        sprintf(line, "C%04lX*\n\003", sum & 0xffff);
+        sprintf(line, "C%04lX*\n", sum & 0xffff);
         sb_str(&b, line);
+        if (t->ues) {                                  /* a design that carries a user electronic signature */
+            sb_str(&b, "N User Electronic Signature Data*\nU");
+            sb_str(&b, t->ues);
+            sb_str(&b, "*\n");
+        }
+        sb_str(&b, "\003");
         r = decode((const unsigned char *)b.p, b.n, NULL, "dec");
         out[0] = r.abel; out[1] = r.locks; out[2] = r.clocks; out[3] = r.protect; out[4] = r.verilog; out[5] = r.report;
         for (j = 0; j < 6 && !r.refused; j++)
