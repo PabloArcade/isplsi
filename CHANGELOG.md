@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.97
+
+- Reads a user electronic signature that holds the fuse checksum.
+
 ## v0.96
 
 - `REPORT.txt` shows the user electronic signature (UES) of a file.

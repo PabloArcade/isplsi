@@ -21,7 +21,7 @@
  * option) any later version.  It is distributed WITHOUT ANY WARRANTY; see the file LICENSE.
  */
 #define TOOL "isplsidump"
-#define VERSION "0.96"
+#define VERSION "0.97"
 
 #define __USE_MINGW_ANSI_STDIO 1
 #include <ctype.h>
@@ -72,6 +72,7 @@ struct t_die {
     const char *const *iocls; const char *const *sup2;
 };
 struct t_ues { const char *die; int len; };      /* digits of the field U of a die (user electronic signature) */
+struct t_uck { const char *die; int len; int sum; };  /* field U without the note: digits; sum = 1: the value is the fuse checksum */
 #include "tables_1000.h"
 #include "tables_2000.h"
 #define NOPEN ((int)(sizeof T_OPEN / sizeof T_OPEN[0]) - 1)
@@ -263,6 +264,7 @@ static struct orp *ORPS; static int NORP, CAPORP;
 static struct elec *ELEC; static int NELEC, CAPELEC;
 static int GOE0_PROGRAMMED;
 static char *UES;                                      /* the digits of the field U, or NULL */
+static int UES_SUM;                                    /* field U without the note: 1 = equal to the fuse checksum, 2 = not, 0 = not said */
 static int RESET_OFF;                                  /* the pin RESET/Y1 is a clock input, no device reset */
 static struct sl OD_CELLS, BY_CELLS;                   /* I/O cells: open-drain output; output routing bypass */
 static struct sl OD_PINS, BY_PINS, PROPS; static const char *OD_IDLE;
@@ -623,6 +625,24 @@ static const unsigned char *ues_form(const unsigned char *t, size_t n, size_t *n
     if (e < 5 || t[e - 5] != 'C' || !is_hex(t[e - 4]) || !is_hex(t[e - 3]) || !is_hex(t[e - 2]) || !is_hex(t[e - 1])) return NULL;
     e -= 5;
     WS_BACK; STAR_BACK;
+    return t + b;
+}
+
+static const unsigned char *uck_form(const unsigned char *t, size_t n, size_t *nbits)
+{
+    /* the end of the body, read backwards: '*' C and four hexadecimal digits '*' U binary digits '*' (no note), white
+       space allowed before each '*', after it and at the end; -> the first digit, or NULL */
+    size_t e = n, b;
+    WS_BACK; STAR_BACK; WS_BACK;
+    b = e;
+    while (b > 0 && (t[b - 1] == '0' || t[b - 1] == '1' || space_u(t[b - 1]))) b--;
+    if (b == e || b == 0 || t[b - 1] != 'U' || space_u(t[b])) return NULL;
+    *nbits = e - b;                                 /* with the white space between the digits */
+    e = b - 1;
+    WS_BACK; STAR_BACK; WS_BACK;
+    if (e < 5 || t[e - 5] != 'C' || !is_hex(t[e - 4]) || !is_hex(t[e - 3]) || !is_hex(t[e - 2]) || !is_hex(t[e - 1])) return NULL;
+    e -= 5;
+    WS_BACK; STAR_BACK;
 #undef WS_BACK
 #undef STAR_BACK
     return t + b;
@@ -716,6 +736,36 @@ static void read_device(const unsigned char *raw, size_t rawn, const char *part_
             while (q < bodyn && space_u(body[q])) q++;
             if (q < bodyn && body[q] == 'U') nu++;
             if (q + 17 <= bodyn && !memcmp(body + q, "N User Electronic", 17)) nn++;
+        }
+        {
+            /* the field U without the note (the fitter's checksum option): one field of the recorded length directly
+               after the field C at the end of the file, on a die whose layout is recorded */
+            int wantf = 0, sumf = 0;
+            size_t nd = 0;
+            for (i = 0; T_UCK[i].die; i++)
+                if (!strcmp(T_UCK[i].die, d->name)) { wantf = T_UCK[i].len; sumf = T_UCK[i].sum; }
+            bits = nu == 1 && nn == 0 && wantf ? uck_form(body, bodyn, &nb) : NULL;
+            for (k = 0; bits && k < nb; k++)
+                if (bits[k] == '0' || bits[k] == '1') nd++;
+            if (bits && nd == (size_t)wantf) {
+                unsigned long s = 0, v = 0;
+                UES = xmalloc(nb + 1);
+                for (k = 0, q = 0; k < nb; k++)
+                    if (bits[k] == '0' || bits[k] == '1') UES[q++] = (char)bits[k];
+                UES[q] = 0;
+                for (k = 0; k < flen; k += 8) {
+                    unsigned b = 0;
+                    for (q = 0; q < 8 && k + q < flen; q++)
+                        if (F[k + q] == '1') b |= 1u << q;
+                    s += b;
+                }
+                for (k = 0, q = 1; UES[k]; k++) {            /* q = 0: the value does not fit into 32 bits */
+                    if (v >> 31) q = 0;
+                    v = (v << 1 | (unsigned long)(UES[k] - '0')) & 0xfffffffful;
+                }
+                if (sumf) UES_SUM = q && v == (s & 0xffff) ? 1 : 2;
+                nu = nn = 0;
+            }
         }
         if (nu || nn) {
             for (i = 0; T_UES[i].die; i++)
@@ -2501,6 +2551,7 @@ static char *emit_report(void)
             ln[o++] = '"';
         }
         ln[o] = 0;
+        if (UES_SUM) ln = sfmt("%s (fuse checksum, %s)", ln, UES_SUM == 1 ? "matches" : "does not match");
         sl_add(&R, ln);
     }
     sl_add(&R, sfmt("driven pins %d, pins read %d, GLB outputs used %d (registered %d), I/O-cell registers and latches %d",
@@ -2543,7 +2594,7 @@ static void reset_state(void)
 {
     DIE = NULL; PART = DEVFILE = NULL; F = NULL; CELL = NULL; GLB_UP = GLB_LO = NULL; POOLROW = NULL; POOLMAP = NULL;
     OWN = NULL; NOWN = CAPOWN = 0; GLBS = NULL; NGLB = 0; IOS = NULL; NIO = 0; ORPS = NULL; NORP = CAPORP = 0;
-    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0; RESET_OFF = 0; OD_IDLE = NULL; UES = NULL;
+    ELEC = NULL; NELEC = CAPELEC = 0; GOE0_PROGRAMMED = 0; RESET_OFF = 0; OD_IDLE = NULL; UES = NULL; UES_SUM = 0;
     memset(&OD_CELLS, 0, sizeof OD_CELLS); memset(&BY_CELLS, 0, sizeof BY_CELLS); memset(&OD_PINS, 0, sizeof OD_PINS);
     memset(&BY_PINS, 0, sizeof BY_PINS); memset(&PROPS, 0, sizeof PROPS);
     NET = NULL; NNET = CAPNET = 0; HASH = NULL; HCAP = 0; STOR = NULL; NSTOR = CAPSTOR = 0; PINS = NULL; NPINS = CAPPINS = 0;
@@ -2660,7 +2711,11 @@ static int selftest(void)
         }
         sprintf(line, "C%04lX*\n", sum & 0xffff);
         sb_str(&b, line);
-        if (t->ues) {                                  /* a design that carries a user electronic signature */
+        if (t->ues && t->ues[0] == '=') {              /* a design with the field U directly after the field C (no note) */
+            sb_str(&b, "U");
+            sb_str(&b, t->ues + 1);
+            sb_str(&b, "*\n");
+        } else if (t->ues) {                           /* a design that carries a user electronic signature */
             sb_str(&b, "N User Electronic Signature Data*\nU");
             sb_str(&b, t->ues);
             sb_str(&b, "*\n");
